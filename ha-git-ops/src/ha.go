@@ -24,6 +24,11 @@ type HA struct {
 	// "notify.mobile_app_phone") that Notify additionally pushes
 	// through; empty means persistent notifications only.
 	NotifyService string
+
+	// PanelPath is the frontend path of the add-on's web UI (e.g.
+	// "/app/7cce3c8e_ha_git_ops"), set by ResolvePanel. Empty leaves
+	// notifications without an "open" action.
+	PanelPath string
 }
 
 func NewHA() *HA {
@@ -117,8 +122,50 @@ func (h *HA) SetState(entityID, state string, attributes map[string]any) {
 	}
 }
 
+// ResolvePanel looks up the add-on's full slug (repository hash
+// included) and Core's version to build PanelPath. Failures only log:
+// notifications then go out without an action.
+func (h *HA) ResolvePanel() {
+	var addon, core struct {
+		Data struct {
+			Slug    string `json:"slug"`
+			Version string `json:"version"`
+		} `json:"data"`
+	}
+	for path, dst := range map[string]any{"/addons/self/info": &addon, "/core/info": &core} {
+		status, raw, err := h.req("GET", path, nil)
+		if err == nil && status < 400 {
+			err = json.Unmarshal(raw, dst)
+		}
+		if err != nil || status >= 400 {
+			log.Printf("%s failed: %v %s", path, err, raw)
+		}
+	}
+	h.PanelPath = panelPath(addon.Data.Slug, core.Data.Version)
+	log.Printf("notifications link to %q", h.PanelPath)
+}
+
+// panelPath is where the frontend shows an add-on's ingress UI: /app/<slug>
+// since the Supervisor panel was folded into Settings in 2026.2, and
+// /hassio/ingress/<slug> before. An unparsable version counts as current.
+func panelPath(slug, coreVersion string) string {
+	if slug == "" {
+		return ""
+	}
+	var year, month int
+	if n, _ := fmt.Sscanf(coreVersion, "%d.%d", &year, &month); n == 2 &&
+		(year < 2026 || year == 2026 && month < 2) {
+		return "/hassio/ingress/" + slug
+	}
+	return "/app/" + slug
+}
+
 // Persist creates or replaces the persistent notification keyed by title.
-func (h *HA) Persist(title, message string) {
+// A non-empty cta appends a link to the add-on's panel labelled with it.
+func (h *HA) Persist(title, message, cta string) {
+	if cta != "" && h.PanelPath != "" {
+		message = strings.TrimRight(message, "\n") + "\n\n**[" + cta + " →](" + h.PanelPath + ")**"
+	}
 	h.CallService("persistent_notification", "create", map[string]any{
 		"title":           title,
 		"message":         message,
@@ -134,9 +181,11 @@ func (h *HA) Dismiss(title string) {
 }
 
 // Notify persists in the UI and, when a notify service is configured,
-// pushes through it as well so alerts reach a phone.
-func (h *HA) Notify(title, message string) {
-	h.Persist(title, message)
+// pushes through it as well so alerts reach a phone. With a cta, tapping
+// the push opens the add-on's panel (url for iOS and html5, clickAction
+// for Android) and a button labelled cta does the same.
+func (h *HA) Notify(title, message, cta string) {
+	h.Persist(title, message, cta)
 	if h.NotifyService == "" {
 		return
 	}
@@ -145,7 +194,17 @@ func (h *HA) Notify(title, message string) {
 		log.Printf("notify_service %q is not domain.service; skipping push", h.NotifyService)
 		return
 	}
-	h.CallService(domain, service, map[string]any{"title": title, "message": message})
+	data := map[string]any{"title": title, "message": message}
+	if cta != "" && h.PanelPath != "" {
+		data["data"] = map[string]any{
+			"url":         h.PanelPath,
+			"clickAction": h.PanelPath,
+			"actions": []map[string]any{
+				{"action": "URI", "title": cta, "uri": h.PanelPath},
+			},
+		}
+	}
+	h.CallService(domain, service, data)
 }
 
 func sanitizeID(s string) string {

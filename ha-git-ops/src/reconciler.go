@@ -917,7 +917,7 @@ func (r *Reconciler) baselineLocked(remote string) error {
 			r.ha.Persist("GitOps: baseline reset", fmt.Sprintf(
 				"The last-applied commit %.9s is no longer reachable and there was "+
 					"no stored copy of it, so the add-on baselined at %.9s without "+
-					"writing anything.", lost, remote))
+					"writing anything.", lost, remote), "")
 		}
 	}
 	if !moved && r.state.Target == nil {
@@ -934,7 +934,7 @@ func (r *Reconciler) baselineLocked(remote string) error {
 			"Now tracking `%s` on branch `%s` in `%s`. Each file keeps what was "+
 				"last applied from the previous target until it converges on the "+
 				"new one, so the panel still shows which side changed.",
-			id.Subfolder, id.Branch, id.RepoURL))
+			id.Subfolder, id.Branch, id.RepoURL), "")
 	}
 	if !dirty {
 		return nil
@@ -1143,7 +1143,7 @@ func (r *Reconciler) alert(title, message string) {
 		return
 	}
 	r.alerted = title + message
-	r.ha.Notify(title, message)
+	r.ha.Notify(title, message, "")
 }
 
 // CommitBranch is where commits go unless the panel names another
@@ -1319,7 +1319,7 @@ func (r *Reconciler) activate(all []string) {
 		} else {
 			r.status.RestartRequired = true
 			r.ha.Notify("GitOps: restart required",
-				"configuration.yaml or secrets.yaml changed; restart Home Assistant to activate.")
+				"configuration.yaml or secrets.yaml changed; restart Home Assistant to activate.", "")
 		}
 		return
 	}
@@ -1369,7 +1369,10 @@ func (r *Reconciler) publish() {
 	})
 }
 
-const driftNotifyTitle = "GitOps: drift detected"
+const (
+	driftNotifyTitle = "GitOps: drift detected"
+	driftNotifyCTA   = "Open GitOps"
+)
 
 var kindReason = map[string]string{
 	kindLive:   "changed in HA",
@@ -1418,11 +1421,11 @@ func (r *Reconciler) notifyDrift() {
 	for _, rel := range sortedKeys(current) {
 		fmt.Fprintf(&b, "- %s — %s\n", rel, current[rel])
 	}
-	b.WriteString("\nOpen the GitOps panel to apply or commit.")
+	b.WriteString("\nApply or commit them in the GitOps panel.")
 	if hasNew {
-		r.ha.Notify(driftNotifyTitle, b.String())
+		r.ha.Notify(driftNotifyTitle, b.String(), driftNotifyCTA)
 	} else {
-		r.ha.Persist(driftNotifyTitle, b.String())
+		r.ha.Persist(driftNotifyTitle, b.String(), driftNotifyCTA)
 	}
 	r.notified = map[string]bool{}
 	for rel := range current {

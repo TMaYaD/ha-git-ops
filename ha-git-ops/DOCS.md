@@ -149,6 +149,9 @@ the same list) the target is the tracked branch again.
   notify service (e.g. `notify.mobile_app_your_phone`) and every GitOps
   alert — files awaiting a decision, conflicts, rollbacks, restart
   required — is also pushed through it.
+  The drift notification links straight to the panel: an *Open GitOps*
+  link in the persistent notification, and on a companion-app push both
+  a tap on the notification and its *Open GitOps* button open it.
 - `sensor.ha_gitops_drift` counts every file needing attention, with
   file lists as attributes (`drift` = live changed, `incoming` = target
   changed, `conflicts` = both changed) — automate reminders off it if
