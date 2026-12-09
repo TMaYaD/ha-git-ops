@@ -660,3 +660,62 @@ func TestPullFromOtherBranch(t *testing.T) {
 		t.Fatalf("want main with a note, got %q %q", g.r.status.Branch, g.r.status.Error)
 	}
 }
+
+func TestDriftNotificationOpensPanel(t *testing.T) {
+	g := newRig(t)
+	g.r.opts.NotifyDrift = true
+	g.r.ha.NotifyService = "notify.mobile_app_phone"
+	g.r.ha.PanelPath = "/app/abc123_ha_git_ops"
+	g.tick()
+	if err := os.WriteFile(filepath.Join(g.live, "a.yaml"), []byte("A1\na2\na3\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	g.tick()
+	var persist, push string
+	for _, c := range g.sup.bodies {
+		switch {
+		case strings.Contains(c, "/persistent_notification/create") && strings.Contains(c, driftNotifyTitle):
+			persist = c
+		case strings.Contains(c, "/notify/mobile_app_phone"):
+			push = c
+		}
+	}
+	if !strings.Contains(persist, `**[Open GitOps →](/app/abc123_ha_git_ops)**`) {
+		t.Fatalf("persistent notification lacks the panel link: %s", persist)
+	}
+	for _, want := range []string{`"url":"/app/abc123_ha_git_ops"`, `"clickAction":"/app/abc123_ha_git_ops"`,
+		`"action":"URI"`, `"uri":"/app/abc123_ha_git_ops"`, `"title":"Open GitOps"`} {
+		if !strings.Contains(push, want) {
+			t.Fatalf("push lacks %s: %s", want, push)
+		}
+	}
+	if strings.Contains(push, "](/app/") {
+		t.Fatal("the push message must not carry the markdown link")
+	}
+}
+
+func TestNotificationWithoutPanelPath(t *testing.T) {
+	sup := &fakeSupervisor{}
+	ha := &HA{client: &http.Client{Transport: sup}, NotifyService: "notify.phone"}
+	ha.Notify("t", "m", "Open GitOps")
+	for _, c := range sup.bodies {
+		if strings.Contains(c, "Open GitOps") || strings.Contains(c, `"data"`) {
+			t.Fatalf("no panel path, so no action expected: %s", c)
+		}
+	}
+}
+
+func TestPanelPath(t *testing.T) {
+	for _, c := range []struct{ slug, version, want string }{
+		{"abc_ha_git_ops", "2026.12.1", "/app/abc_ha_git_ops"},
+		{"abc_ha_git_ops", "2026.2.0", "/app/abc_ha_git_ops"},
+		{"abc_ha_git_ops", "2026.1.3", "/hassio/ingress/abc_ha_git_ops"},
+		{"abc_ha_git_ops", "2025.12.4", "/hassio/ingress/abc_ha_git_ops"},
+		{"abc_ha_git_ops", "", "/app/abc_ha_git_ops"},
+		{"", "2026.12.1", ""},
+	} {
+		if got := panelPath(c.slug, c.version); got != c.want {
+			t.Errorf("panelPath(%q, %q) = %q, want %q", c.slug, c.version, got, c.want)
+		}
+	}
+}

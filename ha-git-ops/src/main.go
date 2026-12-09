@@ -47,6 +47,7 @@ func main() {
 
 	ha := NewHA()
 	ha.NotifyService = opts.NotifyService
+	ha.ResolvePanel()
 	rec := NewReconciler(opts, ha)
 	if err := rec.EnsureKeys(); err != nil {
 		log.Fatalf("key setup: %v", err)

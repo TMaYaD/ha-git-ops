@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.0
+
+- **The drift notification opens the panel.** The persistent
+  notification ends with an *Open GitOps →* link, and when
+  `notify_service` is set the push opens the panel when tapped (`url`
+  for iOS and html5, `clickAction` for Android) and has an *Open GitOps*
+  button too. The link is `/app/<slug>`, or `/hassio/ingress/<slug>` on
+  Home Assistant before 2026.2, worked out at startup from the
+  Supervisor.
+
 ## 0.9.0
 
 - **Pull from another branch.** The target card's `branch @ commit`
