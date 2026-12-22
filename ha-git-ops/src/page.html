@@ -215,6 +215,13 @@ button.no[aria-pressed="true"] { color: var(--primary); font-weight: 700; }
 .seg button[aria-pressed="true"] { background: var(--code-bg); color: var(--text); }
 .ubar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .fh .linkbtn { margin-left: auto; }
+.fh .fops { margin-left: auto; display: inline-flex; gap: 2px; flex-wrap: wrap; }
+.fh .fops .linkbtn { margin-left: 0; }
+.linkbtn[disabled] { opacity: .45; cursor: default; }
+.bulk { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.bulk .btn { min-height: 40px; font-size: 13px; }
+.bulk .btn svg { flex: none; }
+.bulk .n { background: var(--code-bg); border-radius: 999px; padding: 0 7px; font-size: 12px; }
 
 .ud { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; line-height: 1.6; padding: 6px 0; }
 .ul { display: flex; min-height: 1.6em; padding-right: 12px; }
@@ -284,9 +291,9 @@ button.no[aria-pressed="true"] { color: var(--primary); font-weight: 700; }
   // applied before it can be promoted; the target buffer therefore only
   // ever holds content live already has.
   var OPS = {
-    revert: { into: 'live', from: 'base', verb: 'Stage last-applied into live' },
-    apply: { into: 'live', from: 'target', verb: 'Stage target into live' },
-    promote: { into: 'target', from: 'live', block: 'live', verb: 'Stage live into target' }
+    revert: { into: 'live', from: 'base', verb: 'Stage last-applied into live', name: 'Revert', side: 'live' },
+    apply: { into: 'live', from: 'target', verb: 'Stage target into live', name: 'Apply', side: 'target' },
+    promote: { into: 'target', from: 'live', block: 'live', verb: 'Stage live into target', name: 'Promote', side: 'live' }
   };
   // Two-way pairs the unified view can show, as [old, new].
   var PAIRS = {
@@ -354,7 +361,7 @@ button.no[aria-pressed="true"] { color: var(--primary); font-weight: 700; }
   }
   function picked(f, r) { return !!(S.sel[f.rel] && S.sel[f.rel][r.i]); }
 
-  function stageRows(f, op, rows) {
+  function pick(f, op, rows) {
     var b = bufOf(f);
     rows.forEach(function (r) {
       // Copying a line back to the buffer's own content is an unstage —
@@ -363,11 +370,81 @@ button.no[aria-pressed="true"] { color: var(--primary); font-weight: 700; }
       else b[op.into][r.i] = op.from;
     });
     delete S.sel[f.rel];
+  }
+  // A bulk staging summary is out of date once staging changes again.
+  function dropSummary() { if (S.notice && S.notice.staging) S.notice = null; }
+  function stageRows(f, op, rows) {
+    pick(f, op, rows);
+    dropSummary();
     render();
   }
   function unstageRows(f, rows, keys) {
     var b = bufOf(f);
     rows.forEach(function (r) { keys.forEach(function (k) { delete b[k][r.i]; }); });
+    dropSummary();
+    render();
+  }
+  function unstageAll(key) {
+    Object.keys(S.buf).forEach(function (rel) { S.buf[rel][key] = {}; });
+    dropSummary();
+    render();
+  }
+
+  // ---------- bulk staging ----------
+
+  // plan works out what an op stages across a whole file. Unlike a gutter
+  // arrow, which copies whatever its bar spans, it is a three-way merge:
+  // only changes made on the op's own side are taken, so applying leaves
+  // live-only changes alone and promoting never undoes target-only ones.
+  // A change is a run of consecutive differing lines, taken whole; where
+  // both sides changed it, the op's side wins (counted in clashes).
+  function plan(f, op) {
+    var out = { rows: [], clashes: 0, held: 0 }, run = [];
+    var flush = function () {
+      var rs = run, did = function (c) { return rs.some(function (r) { return r.v[c] !== r.v[0]; }); };
+      run = [];
+      // Nothing to do where live and target already agree.
+      if (!rs.some(function (r) { return r.v[1] !== r.v[2]; }) || !did(VER[op.side].i)) return;
+      var inLive = rs.some(function (r) { return staged(f, r, 'live'); });
+      // Live lines staged to be replaced can't be promoted, and are
+      // already being reverted or overwritten.
+      if (op !== OPS.apply && inLive) { if (op.block) out.held++; return; }
+      var rows = rs.filter(function (r) { return eligible(f, r, op); });
+      if (!rows.length) return;
+      out.rows = out.rows.concat(rows);
+      if (op !== OPS.revert && did(1) && did(2)) out.clashes++;
+    };
+    f.rows.forEach(function (r) {
+      if (r.v[0] === r.v[1] && r.v[1] === r.v[2]) flush(); else run.push(r);
+    });
+    flush();
+    return out;
+  }
+  // Whether the op would delete the file it writes into.
+  function deletes(f, op) { return f.absent[VER[op.from].i] && !f.absent[VER[op.into].i]; }
+  function filteredFiles() {
+    return S.files.filter(function (f) { return S.filter === 'all' || f.kind === S.filter; });
+  }
+
+  // stageAll stages an op across files, leaving whole-file deletions to
+  // the button on the file itself.
+  function stageAll(op, files) {
+    var n = 0, clashes = 0, held = 0, skipped = [];
+    files.forEach(function (f) {
+      var p = plan(f, op);
+      held += p.held;
+      if (!p.rows.length) return;
+      if (files.length > 1 && deletes(f, op)) { skipped.push(f.rel); return; }
+      pick(f, op, p.rows);
+      n++;
+      clashes += p.clashes;
+    });
+    var text = [n ? 'Staged ' + VER[op.from].name + ' into ' + op.into + ' in ' + plural(n, 'file') + '; review, then ' +
+      (op.into === 'live' ? 'apply to live.' : 'commit & push.') : 'Nothing staged.'];
+    if (clashes) text.push(plural(clashes, 'change') + (clashes === 1 ? ' was' : ' were') + ' made on both sides: ' + VER[op.from].name + ' wins there.');
+    if (held) text.push(plural(held, 'change') + ' left out: staged in live, so apply or unstage first.');
+    if (skipped.length) text.push('Left out ' + skipped.join(', ') + ': it would delete the whole file; use the button on the file.');
+    S.notice = { text: text.join(' '), staging: true };
     render();
   }
 
@@ -781,7 +858,7 @@ button.no[aria-pressed="true"] { color: var(--primary); font-weight: 700; }
     return h('section', { class: 'card', id: 'file-' + f.rel, 'aria-label': f.rel },
       h('div', { class: 'fh' },
         h('code', { class: 'path', text: f.rel }),
-        h('span', { class: 'pill ' + kind.cls, text: kind.label })),
+        h('span', { class: 'pill ' + kind.cls, text: kind.label }), fileOps(f)),
       notes.map(function (t) { return h('p', { class: 'note', text: t }); }),
       h('div', { class: 'scroll' }, h('div', { class: 'grid n' + shown.length },
         h('div', { class: 'row names', style: style }, cells(shown, function (v) {
@@ -792,6 +869,35 @@ button.no[aria-pressed="true"] { color: var(--primary); font-weight: 700; }
             n ? h('span', { class: 'bufn', text: 'buffer · ' + n + ' staged' }) : null);
         }, function () { return h('div'); })),
         rowsEl)));
+  }
+
+  // What each bulk op does, for its button's tooltip.
+  var BULK = {
+    revert: { label: 'Revert live changes', icon: 'right', title: 'Stage last-applied over every live change' },
+    apply: { label: 'Apply target changes', icon: 'left', title: 'Stage every target change into live, keeping lines only live changed' },
+    promote: { label: 'Promote live changes', icon: 'right', title: 'Stage every live change into target, keeping lines only target changed' }
+  };
+  function fileOps(f) {
+    return h('span', { class: 'fops', role: 'group', 'aria-label': 'Stage all of ' + f.rel }, Object.keys(BULK).map(function (k) {
+      var op = OPS[k];
+      if (!plan(f, op).rows.length) return null;
+      var title = BULK[k].title + ' in ' + f.rel + (deletes(f, op) ? ' — deletes the file from ' + op.into : '');
+      return h('button', { type: 'button', class: 'linkbtn', disabled: !!S.busy, title: title, 'aria-label': title,
+        onclick: function () { stageAll(op, [f]); } }, op.name + ' all');
+    }));
+  }
+  function bulkBar() {
+    var files = filteredFiles();
+    if (!files.length) return null;
+    return h('div', { class: 'bulk', role: 'group', 'aria-label': 'Stage all changes' },
+      h('span', { class: 'hint', text: S.filter === 'all' ? 'Stage in all files:' : 'Stage in all ' + KIND[S.filter].label + ' files:' }),
+      Object.keys(BULK).map(function (k) {
+        var op = OPS[k];
+        var n = files.filter(function (f) { return plan(f, op).rows.length && !(files.length > 1 && deletes(f, op)); }).length;
+        return h('button', { type: 'button', class: 'btn', disabled: !n || !!S.busy, title: BULK[k].title,
+          onclick: function () { stageAll(op, files); } },
+          h('span', { class: 'a-' + op.from }, ICON[BULK[k].icon]()), BULK[k].label, h('span', { class: 'n', title: plural(n, 'file'), text: String(n) }));
+      }));
   }
 
   function headEl(f, shown, hotRows, style) {
@@ -1085,6 +1191,7 @@ button.no[aria-pressed="true"] { color: var(--primary); font-weight: 700; }
       body.push(h('p', { class: 'hint', text: (shown.length === 3 ? 'Comparing all three versions.'
         : 'Comparing ' + shown[0].name + ' with ' + shown[1].name + '; differences only in ' + hiddenNames + ' are folded away.') +
         ' Arrows in the gutters stage the lines their bar spans; select lines (drag across text, or click line numbers) to split them. Staged lines are boxed in their source colour with an undo badge.' }));
+      body.push(bulkBar());
 
       var hiddenFiles = [];
       S.files.forEach(function (f) {
@@ -1130,6 +1237,10 @@ button.no[aria-pressed="true"] { color: var(--primary); font-weight: 700; }
       return n;
     };
     var nLive = total('live'), nTarget = total('target');
+    var clearBtn = function (key, n) {
+      return n ? h('button', { type: 'button', class: 'linkbtn', disabled: !!S.busy, 'aria-label': 'Unstage everything in the ' + key + ' buffer',
+        onclick: function () { unstageAll(key); } }, 'Unstage all') : null;
+    };
 
     var unstaged = [], nUn = 0;
     S.files.forEach(function (f) {
@@ -1155,6 +1266,7 @@ button.no[aria-pressed="true"] { color: var(--primary); font-weight: 700; }
           h('span', { class: 'badge', text: String(nLive) }), h('span', { class: 'dir', text: '→ Home Assistant' })),
         h('button', { type: 'button', class: 'btn' + (nLive ? ' primary' : ''), disabled: !nLive || !!S.busy, onclick: doApply },
           nLive ? 'Apply ' + plural(nLive, 'line') + ' to live' : 'Apply to live'),
+        clearBtn('live', nLive),
         nLive ? null : h('p', { class: 'empty-hint', text: 'Nothing staged. Use |→ from last-applied or ←| from target.' }),
         tree('live', true)),
       h('section', { class: 'sec', 'aria-label': 'Target buffer' },
@@ -1164,6 +1276,7 @@ button.no[aria-pressed="true"] { color: var(--primary); font-weight: 700; }
         h('label', { class: 'sr', for: 'commit-msg', text: 'Commit message' }), msgBox,
         h('button', { type: 'button', class: 'btn' + (nTarget ? ' primary' : ''), disabled: !nTarget || !!S.busy, onclick: doCommit },
           nTarget ? 'Commit & push ' + plural(nTarget, 'line') : 'Commit & push'),
+        clearBtn('target', nTarget),
         nTarget ? null : h('p', { class: 'empty-hint', text: 'Nothing staged. Use |→ from live (applied lines only).' }),
         tree('target', true)),
       h('section', { class: 'sec', 'aria-label': 'Unstaged differences' },
