@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.11.0
+
+- **Stage everything at once.** *Revert live changes*, *Apply target
+  changes* and *Promote live changes* above the diffs stage every file
+  the filter shows; *Revert all*, *Apply all* and *Promote all* on a file
+  stage just that one. They only fill the buffers — **Apply to live** and
+  **Commit & push** still do the writing — and only take changes made on
+  their own side, so promoting doesn't undo newer commits and applying
+  doesn't drop unrelated live changes. Where both sides changed the same
+  lines the chosen side wins, and the panel says how many. Each buffer
+  has an *Unstage all*.
+
 ## 0.10.0
 
 - **The drift notification opens the panel.** The persistent

@@ -62,6 +62,23 @@ source colour, with the replaced lines struck through and an undo badge
 on the box. Promote only takes applied live content: a line staged into
 live must be applied before it can be promoted.
 
+To stage more at once, use the buttons above the diffs (every file the
+filter shows) or in a file's header (that file):
+
+- **Revert live changes** — last-applied over everything changed live
+- **Apply target changes** — everything changed in git into live
+- **Promote live changes** — everything changed live into target
+
+Unlike the arrows, which copy whatever their bar spans, these take only
+the changes made on their own side: applying keeps lines only live
+changed, promoting keeps lines only target changed. Where both changed
+the same lines, the side you are staging wins and the panel says how
+many such changes there were. To make live match git entirely, use both
+*Revert live changes* and *Apply target changes*. Nothing is written
+until you apply or commit, and **Unstage all** empties a buffer. The
+all-files buttons leave out files they would delete outright; use the
+button on the file for that.
+
 The sidebar lists both buffers. **Apply to live** writes the live buffer
 — sops-decrypted, then checked before anything is written: every file
 must parse (YAML, JSON, dashboards, registries), or the apply is blocked
